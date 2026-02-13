@@ -1,0 +1,678 @@
+loadstring(game:HttpGet(("https://pastebin.com/raw/nkNzyA7G")))()
+
+MakeWindow({
+  Hub = {
+    Title = "Abyss Hub",
+    Animation = "by : Bloodai"
+  },
+  Key = {
+    KeySystem = false,
+    Title = "Key System",
+    Description = "",
+    KeyLink = "",
+    Keys = {"1234"},
+    Notifi = {
+      Notifications = true,
+      CorrectKey = "Running the Script...",
+      Incorrectkey = "The key is incorrect",
+      CopyKeyLink = "Copied to Clipboard"
+    }
+  }
+})
+
+MinimizeButton({
+  Image = "rbxassetid://85219327131493",
+  Size = {40, 40},
+  Color = Color3.fromRGB(10, 10, 10),
+  Corner = true,
+  Stroke = true,
+  StrokeColor = Color3.fromRGB(255, 0, 0)
+})
+
+local Main = MakeTab({Name = "Main"})
+
+-- ===== SERVICES =====
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local CurrentCamera = workspace.CurrentCamera
+
+-- ===== CONFIG =====
+local SPEED = 350
+local HIT_DISTANCE = 18
+local FRONT_OFFSET = 15
+local TOOL_NAMES = {
+    "T-Rex-T-Rex",
+    "Pain-Pain",
+    "Yeti-Yeti",
+    "Dragon-Dragon"
+}
+
+-- ===== VIDA / FUGA =====
+local FLEE_HP_PERCENT = 35
+local RETURN_HP_PERCENT = 45
+local FLEE_HEIGHT = 3000
+local MIN_SAFE_DIST = 6
+local fleeBaseY = nil
+
+-- ===== FAST M1 =====
+local CLICK_DELAY = 0.1
+local Combos = {1, 2}
+local comboIndex = 1
+local lastClick = 0
+
+-- ===== STATE =====
+local FollowEnabled = false
+local IsLoopRunning = false
+local STATE = "ATTACK" -- ATTACK | FLEE
+
+-- ===== TARGET =====
+getgenv().PlayerSelecionado = nil
+
+-- ===== CHAR UTILS =====
+local function char()
+    return LocalPlayer.Character
+end
+
+local function hrp()
+    local c = char()
+    return c and c:FindFirstChild("HumanoidRootPart")
+end
+
+local function humanoid()
+    local c = char()
+    return c and c:FindFirstChildOfClass("Humanoid")
+end
+
+-- ===== AUTO EQUIP TOOL =====
+local function autoEquip()
+    local c = char()
+    if not c then return end
+
+    -- Primeiro: checa se JÁ TEM alguma da lista equipada (prioridade máxima)
+    for _, name in ipairs(TOOL_NAMES) do
+        if c:FindFirstChild(name) then
+            return  -- Já tá equipada, sai daqui rapidinho
+        end
+    end
+
+    -- Agora sim, pega o backpack
+    local bp = LocalPlayer:FindFirstChild("Backpack")
+    if not bp then return end
+
+    -- Procura no backpack e equipa a PRIMEIRA da lista que achar
+    for _, name in ipairs(TOOL_NAMES) do
+        local tool = bp:FindFirstChild(name)
+        if tool and tool:IsA("Tool") then
+            tool.Parent = c  -- Equipa!
+            print("Equipando: " .. name .. " 🔥")  -- Mostra no console qual pegou (útil pra debug)
+            return  -- Achou uma, para de procurar as outras
+        end
+    end
+
+    -- Se não achou nenhuma, pode deixar quieto ou printar aviso (opcional)
+    -- print("cu")
+end
+
+-- ===== HP % =====
+local function getHPPercent()
+    local hum = humanoid()
+    if not hum then return 100 end
+    return (hum.Health / hum.MaxHealth) * 100
+end
+
+-- ===== GET SELECTED PLAYER HRP =====
+local function getSelectedPlayerHRP()
+    if not getgenv().PlayerSelecionado then return end
+
+    local plr = Players:FindFirstChild(getgenv().PlayerSelecionado)
+    if not plr or not plr.Character then return end
+
+    local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+    local hr = plr.Character:FindFirstChild("HumanoidRootPart")
+    if hum and hr and hum.Health > 0 then
+        return hr
+    end
+end
+
+-- ===== FAST M1 =====
+local function FastM1Blade(target)
+    if tick() - lastClick < CLICK_DELAY then return end
+
+    local c, h = char(), hrp()
+    if not c or not h or not target then return end
+
+    local tool = c:FindFirstChildOfClass("Tool")  -- Pega a tool que tá equipada (qualquer uma da lista)
+if not tool then 
+    autoEquip()  -- Tenta equipar se não tiver nada
+    tool = c:FindFirstChildOfClass("Tool")  -- tenta pegar de novo
+    if not tool then return end
+end
+
+    local remote = tool:FindFirstChild("LeftClickRemote")
+    if not remote then return end
+
+    -- Em vez de forçar o CFrame aqui e bugar o movimento, 
+    -- apenas calculamos a direção para o Remote
+    local dir = (target.Position - h.Position).Unit
+    
+    -- O Remote precisa saber para onde você quer bater
+    remote:FireServer(dir, Combos[comboIndex])
+
+    comboIndex = comboIndex + 1
+    if comboIndex > #Combos then
+        comboIndex = 1
+    end
+    lastClick = tick()
+end
+
+-- ===== FLEE =====
+local function flee()
+    local h = hrp()
+    if not h then return end
+
+    -- salva a altura só UMA vez
+    if not fleeBaseY then
+        fleeBaseY = h.Position.Y
+    end
+
+    h.CFrame = CFrame.new(
+        h.Position.X,
+        fleeBaseY + FLEE_HEIGHT,
+        h.Position.Z
+    )
+end
+
+-- ===== MAGNET / TP ASYNC =====
+local function tpToTarget(target)
+    local h = hrp()
+    local hum = humanoid()
+    if not h or not hum or not target then return end
+
+    -- Evita duplicar o loop se já estiver rodando
+    if h:FindFirstChild("MagnetAtt") then return end
+
+    local Attach = Instance.new("Attachment", h)
+    Attach.Name = "MagnetAtt"
+
+    local Align = Instance.new("AlignOrientation", h)
+    Align.Name = "MagnetAlign"
+    Align.Attachment0 = Attach
+    Align.MaxTorque = math.huge
+    Align.Responsiveness = 200
+
+    local Linear = Instance.new("LinearVelocity", h)
+    Linear.Name = "MagnetForce"
+    Linear.Attachment0 = Attach
+    Linear.RelativeTo = Enum.ActuatorRelativeTo.World
+    Linear.MaxForce = math.huge
+
+    hum.PlatformStand = true
+
+    task.spawn(function()
+        local angle = 0
+        -- Use FollowEnabled aqui, que é a sua variável da Toggle
+        while FollowEnabled and target and target.Parent and h.Parent do
+            local distance = (target.Position - h.Position).Magnitude
+            
+            if distance > HIT_DISTANCE then
+                -- APROXIMANDO
+                Align.Enabled = true
+                Linear.Enabled = true
+                
+                local targetVel = target.AssemblyLinearVelocity
+                local predictedPos = target.Position + (targetVel * 0.15)
+                local dir = (predictedPos - h.Position)
+
+                Align.CFrame = CFrame.lookAt(h.Position, target.Position)
+                Linear.VectorVelocity = dir.Unit * SPEED
+            else
+                -- COLADO (FLING + ATTACK MODE)
+                Align.Enabled = false
+                Linear.Enabled = false
+                
+                angle = angle + 50
+                
+                local vel = target.AssemblyLinearVelocity
+                -- Predição exata para colar
+                local pos = target.Position + (vel / 1.5)
+                
+                -- Aplicamos o CFrame. A rotação aqui não impede o M1 de funcionar 
+                -- se o Remote receber a 'dir' correta (feito acima)
+                h.CFrame = CFrame.new(pos) * CFrame.Angles(math.rad(angle), math.rad(angle), math.rad(angle))
+                
+                -- Impulso físico para o fling
+                h.AssemblyLinearVelocity = Vector3.new(1000, 1000, 1000)
+            end
+            task.wait()
+        end
+        StopAll()
+    end)
+end
+
+-- ===== STOP =====
+local function StopAll()
+    local h = hrp()           -- HumanoidRootPart
+    local hum = humanoid()
+    if not h or not hum then return end
+
+    -- Restaura estados normais do humanoid
+    hum.AutoRotate = true
+    hum.PlatformStand = false
+    hum:ChangeState(Enum.HumanoidStateType.GettingUp)  -- força levantar caso esteja deitado/ragdoll
+
+    -- Limpa todos os attachments e constraints que criamos
+    for _, v in ipairs(h:GetChildren()) do
+        if v:IsA("Attachment") or v:IsA("AlignOrientation") or v:IsA("LinearVelocity") then
+            if v.Name == "MagnetAtt" or v.Name == "MagnetAlign" or v.Name == "MagnetForce" then
+                v:Destroy()
+            end
+        end
+    end
+
+    -- Zera velocidades pra não ficar "escorregando" depois
+    h.AssemblyLinearVelocity = Vector3.new()
+    h.AssemblyAngularVelocity = Vector3.new()
+
+    -- Opcional: reseta NetworkOwnership pro client controlar de novo (útil em exploits)
+    -- pcall(function() h:SetNetworkOwner(nil) end)  -- descomenta se precisar
+
+    print("[StopAll] Tudo limpo e normalizado! ✨")
+end
+
+-- ===== PLAYER DROPDOWN =====
+local function GetPlayerNames()
+    local list = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then
+            table.insert(list, p.Name)
+        end
+    end
+    table.sort(list)
+    return list
+end
+
+local playerDropdown = AddDropdown(Main, {
+    Name = "Target Player",
+    Options = {},
+    Callback = function(v)
+        getgenv().PlayerSelecionado = v
+    end
+})
+
+local function UpdatePlayerDropdown()
+    UpdateDropdown(playerDropdown, GetPlayerNames())
+end
+
+Players.PlayerAdded:Connect(UpdatePlayerDropdown)
+Players.PlayerRemoving:Connect(UpdatePlayerDropdown)
+task.delay(0.5, UpdatePlayerDropdown)
+
+-- ===== MAIN LOOP =====
+local function Start()
+    if IsLoopRunning then return end
+    IsLoopRunning = true
+
+    task.spawn(function()
+        while FollowEnabled do
+            task.wait()
+
+            autoEquip()
+
+            local hp = getHPPercent()
+            local target = getSelectedPlayerHRP()
+
+            if hp <= FLEE_HP_PERCENT then
+                STATE = "FLEE"
+            elseif hp >= RETURN_HP_PERCENT then
+                STATE = "ATTACK"
+            end
+
+            if STATE == "FLEE" then
+                flee()
+            elseif STATE == "ATTACK" and target then
+               fleeBaseY = nil
+                tpToTarget(target)
+                FastM1Blade(target)
+            end
+
+            local c = char()
+            if c then
+                for _, p in ipairs(c:GetDescendants()) do
+                    if p:IsA("BasePart") then
+                        p.CanCollide = false
+                    end
+                end
+            end
+        end
+
+        StopAll()
+        IsLoopRunning = false
+    end)
+end
+
+--// View Player
+
+local viewEnabled = false
+local currentTarget = nil
+local characterAddedConn = nil
+local lastTargetName = nil
+
+-- reset da camera
+local function resetCamera()
+	local char = LocalPlayer.Character
+	if not char then
+		char = LocalPlayer.CharacterAdded:Wait()
+	end
+
+	local humanoid = char:WaitForChild("Humanoid")
+	CurrentCamera.CameraSubject = humanoid
+end
+
+-- seta o target
+local function setViewTarget(targetPlayer)
+	if not targetPlayer or not Players:FindFirstChild(targetPlayer.Name) then
+		resetCamera()
+		return
+	end
+
+	currentTarget = targetPlayer
+
+	if characterAddedConn then
+		characterAddedConn:Disconnect()
+	end
+
+	characterAddedConn = targetPlayer.CharacterAdded:Connect(function(char)
+		task.wait(0.3)
+		if viewEnabled and currentTarget == targetPlayer then
+			local humanoid = char:WaitForChild("Humanoid", 5)
+			if humanoid then
+				CurrentCamera.CameraSubject = humanoid
+			end
+		end
+	end)
+
+	if targetPlayer.Character then
+		local humanoid = targetPlayer.Character:FindFirstChildOfClass("Humanoid")
+			or targetPlayer.Character:WaitForChild("Humanoid", 2)
+
+		if humanoid then
+			CurrentCamera.CameraSubject = humanoid
+		end
+	end
+end
+
+-- para de ver
+local function stopViewing()
+	viewEnabled = false
+	currentTarget = nil
+	lastTargetName = nil
+
+	if characterAddedConn then
+		characterAddedConn:Disconnect()
+		characterAddedConn = nil
+	end
+
+	resetCamera()
+end
+
+-- loop principal (onde o target é atualizado)
+RunService.RenderStepped:Connect(function()
+	if not viewEnabled then return end
+
+	local targetName = getgenv().PlayerSelecionado
+	if not targetName then
+		stopViewing()
+		return
+	end
+
+	-- troca de target detectada
+	if targetName ~= lastTargetName then
+		lastTargetName = targetName
+
+		local newTarget = Players:FindFirstChild(targetName)
+		if newTarget then
+			setViewTarget(newTarget)
+		else
+			stopViewing()
+		end
+		return
+	end
+
+	-- mantém a camera no humanoid
+	if currentTarget and currentTarget.Character then
+		local humanoid = currentTarget.Character:FindFirstChildOfClass("Humanoid")
+		if humanoid and CurrentCamera.CameraSubject ~= humanoid then
+			CurrentCamera.CameraSubject = humanoid
+		end
+	end
+end)
+
+-- toggle
+AddToggle(Main, {
+	Name = "View",
+	Default = false,
+	Callback = function(Value)
+		viewEnabled = Value
+
+		if not Value then
+			stopViewing()
+			return
+		end
+
+		local targetName = getgenv().PlayerSelecionado
+		if not targetName then
+			resetCamera()
+			return
+		end
+
+		local targetPlayer = Players:FindFirstChild(targetName)
+		if targetPlayer then
+			lastTargetName = targetName
+			setViewTarget(targetPlayer)
+		else
+			stopViewing()
+		end
+	end
+})
+
+-- ===== TOGGLE =====
+AddToggle(Main, {
+    Name = "Player PvP Smart Farm (Pain-Pain)",
+    Default = false,
+    Callback = function(state)
+        FollowEnabled = state
+        if state then
+            Start()
+        else
+            StopAll()
+        end
+    end
+})
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+-- =========================
+-- STATE
+-- =========================
+local ESP_ENABLED = false
+local ESP_CACHE = {}
+local INVENTORY_TIMER = 0
+
+-- =========================
+-- UTILS
+-- =========================
+local function getHRP(char)
+	return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function getDistance(char)
+	local hrp = getHRP(char)
+	local myHRP = getHRP(LocalPlayer.Character)
+	if hrp and myHRP then
+		return math.floor((hrp.Position - myHRP.Position).Magnitude)
+	end
+	return 0
+end
+
+-- =========================
+-- INVENTORY SCAN (CACHEADO)
+-- =========================
+local function scanInventory(player)
+	local found = {}
+
+	-- Backpack
+	local bp = player:FindFirstChild("Backpack")
+	if bp then
+		for _, tool in ipairs(bp:GetChildren()) do
+			if tool:IsA("Tool") then
+				found[tool.Name] = true
+			end
+		end
+	end
+
+	-- Tool equipada
+	local char = player.Character
+	if char then
+		for _, tool in ipairs(char:GetChildren()) do
+			if tool:IsA("Tool") then
+				found[tool.Name] = true
+			end
+		end
+	end
+
+	local list = {}
+	for name in pairs(found) do
+		table.insert(list, name)
+	end
+
+	if #list == 0 then
+		return "No Tools"
+	end
+
+	return table.concat(list, ", ")
+end
+
+-- =========================
+-- CREATE ESP
+-- =========================
+local function createESP(player)
+	if player == LocalPlayer then return end
+	if ESP_CACHE[player] then return end
+
+	local box = Drawing.new("Square")
+	box.Visible = false
+	box.Thickness = 1
+	box.Filled = false
+	box.Color = Color3.fromRGB(255, 120, 200)
+
+	local text = Drawing.new("Text")
+	text.Visible = false
+	text.Size = 13
+	text.Center = true
+	text.Outline = true
+	text.Color = Color3.fromRGB(255, 200, 255)
+
+	ESP_CACHE[player] = {
+		Box = box,
+		Text = text,
+		Items = "Loading..."
+	}
+end
+
+-- =========================
+-- REMOVE ESP
+-- =========================
+local function removeESP(player)
+	local esp = ESP_CACHE[player]
+	if esp then
+		esp.Box:Remove()
+		esp.Text:Remove()
+		ESP_CACHE[player] = nil
+	end
+end
+
+-- =========================
+-- UPDATE LOOP
+-- =========================
+RunService.RenderStepped:Connect(function(dt)
+	if not ESP_ENABLED then
+		for _, esp in pairs(ESP_CACHE) do
+			esp.Box.Visible = false
+			esp.Text.Visible = false
+		end
+		return
+	end
+
+	INVENTORY_TIMER += dt
+
+	for player, esp in pairs(ESP_CACHE) do
+		local char = player.Character
+		local hrp = getHRP(char)
+
+		if char and hrp then
+			local screenPos, onScreen = Camera:WorldToViewportPoint(hrp.Position)
+
+			if onScreen then
+				local dist = getDistance(char)
+				local size = math.clamp(3000 / math.max(dist, 1), 20, 80)
+
+				esp.Box.Size = Vector2.new(size, size * 1.5)
+				esp.Box.Position = Vector2.new(
+					screenPos.X - size / 2,
+					screenPos.Y - size / 2
+				)
+				esp.Box.Visible = true
+
+				esp.Text.Text =
+					player.Name ..
+					" [" .. dist .. "m]\n" ..
+					esp.Items
+
+				esp.Text.Position = Vector2.new(
+					screenPos.X,
+					screenPos.Y - size
+				)
+				esp.Text.Visible = true
+			else
+				esp.Box.Visible = false
+				esp.Text.Visible = false
+			end
+		else
+			esp.Box.Visible = false
+			esp.Text.Visible = false
+		end
+	end
+
+	-- Atualiza inventário a cada 1s (super leve)
+	if INVENTORY_TIMER >= 1 then
+		INVENTORY_TIMER = 0
+		for player, esp in pairs(ESP_CACHE) do
+			esp.Items = scanInventory(player)
+		end
+	end
+end)
+
+-- =========================
+-- PLAYER HANDLING
+-- =========================
+for _, plr in ipairs(Players:GetPlayers()) do
+	createESP(plr)
+end
+
+Players.PlayerAdded:Connect(createESP)
+Players.PlayerRemoving:Connect(removeESP)
+
+-- =========================
+-- TOGGLE UI
+-- =========================
+AddToggle(Main, {
+	Name = "Esp Player",
+	Default = false,
+	Callback = function(state)
+		ESP_ENABLED = state
+	end
+})
