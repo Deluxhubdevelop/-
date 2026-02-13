@@ -45,7 +45,8 @@ local TOOL_NAMES = {
     "T-Rex-T-Rex",
     "Pain-Pain",
     "Yeti-Yeti",
-    "Dragon-Dragon"
+    "Dragon-Dragon",
+    "Tiger-Tiger"
 }
 
 -- ===== VIDA / FUGA =====
